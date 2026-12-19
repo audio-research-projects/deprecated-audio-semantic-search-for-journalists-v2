@@ -39,6 +39,10 @@ dependencies = [
 embeddinggemma = [
     "transformers>=5.19.0.dev0",
 ]
+# Alternative, optional Whisper implementation. Install with `uv sync --extra faster-whisper`.
+faster-whisper = [
+    "faster-whisper>=1.1",
+]
 # Client used by the local publisher for the Vercel + Neon deployment.
 neon = [
     "psycopg[binary]>=3.2,<4",

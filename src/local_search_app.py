@@ -143,7 +143,16 @@ def rewrite_plan(query: str, indexes: list[str]) -> dict:
 
 def translate_local_query(query: str) -> str:
     try:
-        return translate_to_english(query, provider="ollama")
+        language = os.getenv("QUERY_LANGUAGE")
+        if not language:
+            manifest_path = DATASET / "final/dataset_manifest.json"
+            if manifest_path.is_file():
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                language = manifest.get("language")
+                if language == "auto":
+                    counts = manifest.get("languages", {})
+                    language = max(counts, key=counts.get) if counts else None
+        return translate_to_english(query, source_language=language, provider="ollama")
     except RuntimeError as error:
         raise HTTPException(502, str(error)) from error
 

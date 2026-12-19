@@ -111,9 +111,18 @@ uv run python -m src.simple_dataset_pipeline \
     --input data/ \
     --output ./dataset \
     --whisper-model base \
+    --language es \
     --batch-size 8 \
     --verbose
 ```
+
+El idioma se puede fijar en `es`, `pt` o `en`; `auto` (predeterminado)
+deja que Whisper lo detecte. Para correr la transcripción con el backend
+opcional faster-whisper, instalalo con `uv sync --extra faster-whisper` y usá
+`--transcription-backend faster-whisper`. `TRANSCRIPTION_DEVICE` y
+`TRANSCRIPTION_COMPUTE_TYPE` permiten configurar dispositivo y precisión
+(por ejemplo, `cpu` e `int8`). El manifiesto guarda el idioma solicitado, los
+idiomas detectados y la configuración de transcripción.
 
 Para testing sin CLAP (más rápido):
 

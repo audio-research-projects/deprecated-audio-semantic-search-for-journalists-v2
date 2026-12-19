@@ -181,7 +181,12 @@ async def search_audio(request: AudioSearchRequest) -> SearchResponse:
     returned search plan without translating it again.
     """
     engine = _require_engine(request.dataset_id)
-    translated_query = request.query_en or translate_to_english(request.query)
+    source_language = getattr(engine, "query_language", None)
+    translated_query = request.query_en or (
+        translate_to_english(request.query, source_language=source_language)
+        if source_language
+        else translate_to_english(request.query)
+    )
     return SearchResponse(
         results=engine.search_audio_by_text(
             translated_query,
@@ -201,7 +206,12 @@ async def search_yamnet(request: AudioSearchRequest) -> SearchResponse:
     still translates fresh queries so Spanish terms can match AudioSet labels.
     """
     engine = _require_engine(request.dataset_id)
-    translated_query = request.query_en or translate_to_english(request.query)
+    source_language = getattr(engine, "query_language", None)
+    translated_query = request.query_en or (
+        translate_to_english(request.query, source_language=source_language)
+        if source_language
+        else translate_to_english(request.query)
+    )
     return SearchResponse(
         results=engine.search_audio_by_classes(translated_query, k=request.k, source_language="en"),
         translated_query=translated_query,
