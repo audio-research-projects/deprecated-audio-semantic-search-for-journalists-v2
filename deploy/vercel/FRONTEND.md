@@ -9,26 +9,21 @@ a las rutas serverless de este directorio y a los clips públicos de **Vercel Bl
 **Desplegado en producción: <https://audio-semantic-search.vercel.app>** (proyecto Vercel `audio-semantic-search`,
 equipo `hordiales-projects`, región iad1 — deploy via `vercel deploy --prod` con build en la nube para Linux x64).
 
-Verificado en producción (`vercel curl`, porque el proyecto tiene Deployment Protection):
+Verificado en producción (acceso público, Deployment Protection desactivada):
 
 ```text
-GET /              → 200 (SPA)
-GET /api/health    → 200  {"status":"ok","target":"vercel-neon-eve"}
-GET /eve/v1/health → 200  {"ok":true,"status":"ready","workflowId":"workflow//eve//workflowEntry"}
-GET /api/datasets  → 502  (esperado: DATABASE_URL aún no configurada en el proyecto)
+GET  /                  → 200 (SPA)
+GET  /api/health        → 200  {"status":"ok","target":"vercel-neon-eve"}
+GET  /eve/v1/health     → 200  {"ok":true,"status":"ready"}
+GET  /api/datasets      → 200  [{"id":"debate-massa-milei","active_indexes":["text","audio","yamnet"]}]
+GET  /api/corpus        → 200  {"total_segments":1201}
+POST /api/search        → 200  texto (384d) + audio (768d) + YAMNet
+GET  /api/segments/:id  → 200  clip_url presignada (Vercel Blob privado vía OIDC → HTTP 200 audio/ogg)
 ```
 
-**Deployment Protection está ACTIVADA** (Vercel Authentication/SSO): cualquier visitante debe loguearse con la
-cuenta de Vercel. Para hacerlo público: Project Settings → Deployment Protection → desactivar "Vercel
-Authentication". Dejarla activa es válido para uso interno.
-
-**Pendiente para que la búsqueda funcione end-to-end:**
-
-1. Configurar env vars en el proyecto (Production): `DATABASE_URL`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
-   `HF_API_TOKEN` — ver `.env.example`.
-2. Aplicar `db/schema.sql` en Neon.
-3. Publicar el dataset: `scripts/publish_dataset_neon.py`.
-4. Redeploy (o `vercel redeploy`) para que las funciones levanten las vars.
+Infraestructura conectada en `production`: Neon (`neon-citrine-flask`, `debate-massa-milei`, 1.201 segmentos),
+Vercel Blob privado (`audio-search-clips`, OIDC habilitado en `production`/`preview`/`development`) y
+`embeddings-service/` vía `CUSTOM_EMBEDDING_API_URL`.
 
 Para re-deployar cambios:
 
@@ -141,6 +136,4 @@ vercel dev --local  → / 200, /api/health 200, /eve/v1/health 200, /eve/v1/info
 vercel deploy --prod → https://audio-semantic-search.vercel.app (3 servicios vivos)  ✓
 ```
 
-Pendiente: configurar env vars de producción, provisionar Neon + Blob y publicar el dataset con
-`scripts/publish_dataset_neon.py` (ver "Estado de despliegue"). Opcionalmente migrar el drawer a `useEveAgent()`
-para streaming/sesiones durables del canal Eve.
+Opcional a futuro: migrar el drawer a `useEveAgent()` para streaming/sesiones durables del canal Eve.

@@ -105,7 +105,7 @@ async function embedWithOpenAI(text: string, model: string): Promise<number[]> {
 async function embedWithGemini(text: string, model: string): Promise<number[]> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("GEMINI_API_KEY is required for Gemini embeddings.");
-  const outputDimensionality = Number(process.env.GEMINI_EMBEDDING_OUTPUT_DIMENSIONALITY ?? 1536);
+  const outputDimensionality = Number(process.env.GEMINI_EMBEDDING_OUTPUT_DIMENSIONALITY ?? 768);
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent?key=${encodeURIComponent(apiKey)}`,
     {

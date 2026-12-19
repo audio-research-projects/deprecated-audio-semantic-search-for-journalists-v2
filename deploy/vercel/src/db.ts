@@ -141,10 +141,6 @@ function clipPathname(value: string): string | null {
 
 async function resolveSegmentClipUrl(segment: SegmentRecord): Promise<void> {
   const value = segment.clip_url;
-  console.log(
-    `[clip-sign] value=${value ? "set" : "null"} configured=${blobSigningConfigured()} ` +
-      `oidc=${process.env.VERCEL_OIDC_TOKEN?.length ?? 0} store=${process.env.BLOB_STORE_ID ?? "none"}`,
-  );
   if (!value || !blobSigningConfigured()) return;
   const pathname = clipPathname(value);
   if (!pathname) return;

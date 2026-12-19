@@ -42,7 +42,7 @@ En Vercel Serverless no se carga PyTorch (~1.7 GB de CLAP), por lo que las consu
 buscan en **Neon `pgvector`**.
 
 Para usar `all-MiniLM-L6-v2` (texto, 384d vía HuggingFace Inference API) y `gemini-embedding-2` (audio multimodal
-nativo, 1536d vía Gemini API):
+nativo, 768d/1536d vía Gemini API):
 
 ```bash
 # En la raíz del repositorio (.env):
@@ -181,7 +181,7 @@ Reglas importantes:
 
 - **Los providers/dimensiones de embeddings deben coincidir con lo indexado** en `audio_segments.text_embedding` /
   `audio_embedding` por `publish_dataset_neon.py` (`TEXT_EMBEDDING_*` y `AUDIO_EMBEDDING_*`, default: HF MiniLM
-  384d + Gemini 1536d).
+  384d + Gemini 768d).
 - `ALLOWED_ORIGINS` habilita CORS real en `/api/*` (`src/cors.ts`): solo hace falta si consumís la API desde otro
   origen (p. ej. `frontend-direct-search` en GitHub Pages). Sin definir, no se emiten headers CORS.
 - `EMBEDDING_API_KEY` (o `CUSTOM_EMBEDDING_API_KEY`): secreto opcional enviado como `x-api-key` a los providers
