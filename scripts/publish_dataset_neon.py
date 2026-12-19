@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 
 from src.neon_exporter import (
     PreparedDatasetBundle,
+    offset_bundle_segment_ids,
     prepare_dataset_bundle,
     publish_bundle_to_neon,
     upload_clips_to_vercel_blob,
@@ -49,6 +50,7 @@ def publish_processed_dataset(
     skip_clips: bool = False,
     is_default: bool = True,
     dry_run: bool = False,
+    segment_id_offset: int = 0,
 ) -> PreparedDatasetBundle:
     """Upload playback clips and build the Neon bundle for a processed dataset.
 
@@ -64,32 +66,64 @@ def publish_processed_dataset(
     )
     clips_base_url = clips_base_url.strip().rstrip("/")
 
+    def _mapped_clip_name(name: str) -> str:
+        if segment_id_offset <= 0:
+            return name
+        stem = Path(name).stem
+        if stem.startswith("segment_") and stem[8:].isdigit():
+            return f"segment_{int(stem[8:]) + segment_id_offset}.opus"
+        return name
+
     clip_urls: dict[str, str] = {}
     if not skip_clips and clips_dir.is_dir():
+        raw_clips = sorted(clips_dir.glob("segment_*.opus"))
         if has_blob_credentials and not dry_run:
-            clips = sorted(clips_dir.glob("segment_*.opus"))
-            logger.info("Sincronizando %d clips con Vercel Blob privado...", len(clips))
-            clip_urls.update(
-                upload_clips_to_vercel_blob(
-                    clips,
-                    dataset_id=dataset_id,
-                    release=release,
+            if segment_id_offset > 0:
+                import shutil, tempfile
+
+                with tempfile.TemporaryDirectory(prefix="offset-clips-") as tmp_dir:
+                    staged: list[Path] = []
+                    for clip_path in raw_clips:
+                        dst = Path(tmp_dir) / _mapped_clip_name(clip_path.name)
+                        shutil.copy2(clip_path, dst)
+                        staged.append(dst)
+                    logger.info(
+                        "Sincronizando %d clips (offset +%d) con Vercel Blob privado...",
+                        len(staged),
+                        segment_id_offset,
+                    )
+                    clip_urls.update(
+                        upload_clips_to_vercel_blob(
+                            staged,
+                            dataset_id=dataset_id,
+                            release=release,
+                        )
+                    )
+            else:
+                logger.info("Sincronizando %d clips con Vercel Blob privado...", len(raw_clips))
+                clip_urls.update(
+                    upload_clips_to_vercel_blob(
+                        raw_clips,
+                        dataset_id=dataset_id,
+                        release=release,
+                    )
                 )
-            )
         elif clips_base_url:
-            for clip_path in sorted(clips_dir.glob("segment_*.opus")):
-                clip_urls[clip_path.name] = f"{clips_base_url}/{clip_path.name}"
+            for clip_path in raw_clips:
+                mapped = _mapped_clip_name(clip_path.name)
+                clip_urls[mapped] = f"{clips_base_url}/{mapped}"
         elif has_blob_credentials and dry_run:
-            for clip_path in sorted(clips_dir.glob("segment_*.opus")):
-                clip_urls[clip_path.name] = (
-                    f"https://blob.vercel-storage.com/audio-search/{dataset_id}/{release}/{CLIP_DIR_NAME}/{clip_path.name}"
+            for clip_path in raw_clips:
+                mapped = _mapped_clip_name(clip_path.name)
+                clip_urls[mapped] = (
+                    f"https://blob.vercel-storage.com/audio-search/{dataset_id}/{release}/{CLIP_DIR_NAME}/{mapped}"
                 )
         else:
             logger.warning(
                 "Sin credenciales Blob (OIDC o RW token) ni --clips-base-url: los segmentos se publicarán sin clip_url."
             )
 
-    return prepare_dataset_bundle(
+    bundle = prepare_dataset_bundle(
         dataset_dir,
         dataset_id=dataset_id,
         label=label,
@@ -97,8 +131,11 @@ def publish_processed_dataset(
         release=release,
         is_default=is_default,
         audio_embedding_source=audio_embedding_source,
-        clip_url_resolver=lambda _seg_id, name: clip_urls.get(name),
+        clip_url_resolver=lambda _seg_id, name: clip_urls.get(_mapped_clip_name(name)),
     )
+    if segment_id_offset > 0:
+        bundle = offset_bundle_segment_ids(bundle, segment_id_offset)
+    return bundle
 
 
 def main() -> int:

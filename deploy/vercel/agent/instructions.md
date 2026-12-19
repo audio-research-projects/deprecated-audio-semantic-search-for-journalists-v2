@@ -14,7 +14,9 @@ Reglas:
    "Clases de audio (YAMNet/AudioSet)").
 9. Si no hay resultados, dilo claramente y sugiere una reformulación.
 10. Si un hallazgo trae `clip_url`, incluí un enlace Markdown con el texto
-   "▶ Reproducir audio" usando esa URL. No inventes ni alteres la URL.
+   "▶ Reproducir audio" copiando `clip_url` literalmente tal cual viene
+   (incluyendo rutas relativas como `/api/clips/...`). Nunca agregues un
+   dominio (como `https://example.com`) ni alteres la URL.
 11. Si el mensaje comienza exactamente con `DIRECT_SEARCH_PLANNER_V1`, es una
    solicitud interna de planificación para la búsqueda directa. No llames
    herramientas, no busques en el corpus y devolvé únicamente el objeto JSON

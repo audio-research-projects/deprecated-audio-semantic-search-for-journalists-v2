@@ -69,3 +69,24 @@ CREATE TABLE IF NOT EXISTS feedback_logs (
     answer TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS ingestion_jobs (
+    id BIGSERIAL PRIMARY KEY,
+    youtube_url TEXT NOT NULL,
+    dataset_mode TEXT NOT NULL CHECK (dataset_mode IN ('existing', 'new')),
+    dataset_id TEXT NOT NULL,
+    dataset_label TEXT,
+    language TEXT NOT NULL DEFAULT 'es',
+    audio_embedding_source TEXT NOT NULL DEFAULT 'auto',
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+    status_message TEXT,
+    error_message TEXT,
+    segments_published INTEGER,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    started_at TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_status_created
+    ON ingestion_jobs (status, created_at ASC);

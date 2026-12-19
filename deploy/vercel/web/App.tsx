@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { fetchDatasets, search } from "./api";
+import { AdminDrawer } from "./AdminDrawer";
 import { AgentDrawer } from "./AgentDrawer";
 import { detectLocale, persistLocale, ui, type Locale, type UiCopy } from "./i18n";
 import type {
@@ -98,6 +99,7 @@ export default function App() {
   const [datasetLoading, setDatasetLoading] = useState(true);
   const [datasetError, setDatasetError] = useState<string | null>(null);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
 
   useEffect(() => {
     persistLocale(locale);
@@ -344,7 +346,22 @@ export default function App() {
         <div className="masthead-top">
           <p className="eyebrow">{copy.eyebrow}</p>
           <div className="masthead-actions">
-            <button className="quiet" onClick={() => setAgentOpen((open) => !open)}>
+            <button
+              className="quiet"
+              onClick={() => {
+                setAdminOpen((open) => !open);
+                setAgentOpen(false);
+              }}
+            >
+              {adminOpen ? copy.closeAdmin : copy.openAdmin}
+            </button>
+            <button
+              className="quiet"
+              onClick={() => {
+                setAgentOpen((open) => !open);
+                setAdminOpen(false);
+              }}
+            >
               {agentOpen ? copy.closeAgent : copy.openAgent}
             </button>
             <LanguageSelector locale={locale} copy={copy} onChange={changeLocale} />
@@ -400,6 +417,24 @@ export default function App() {
                   ))}
                 </select>
               </label>
+            )}
+            {!datasetLoading && !datasetError && selectedDataset?.embedding_models && (
+              <div className="dataset-embeddings" aria-label={copy.embeddingsLabel}>
+                <span className="dataset-embeddings-label">{copy.embeddingsLabel}:</span>
+                {selectedDataset.embedding_models.text && (
+                  <span className="dataset-embedding-pill">
+                    {copy.textModelLabel}: {selectedDataset.embedding_models.text}
+                  </span>
+                )}
+                {selectedDataset.embedding_models.audio && (
+                  <span className="dataset-embedding-pill">
+                    {copy.audioModelLabel}: {selectedDataset.embedding_models.audio}
+                  </span>
+                )}
+                {selectedDataset.active_indexes.includes("yamnet") && (
+                  <span className="dataset-embedding-pill">YAMNet</span>
+                )}
+              </div>
             )}
           </div>
           <div className="controls-row">

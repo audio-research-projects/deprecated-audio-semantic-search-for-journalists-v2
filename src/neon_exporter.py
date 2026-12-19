@@ -349,9 +349,74 @@ def prepare_dataset_bundle(
     )
 
 
+
+def offset_bundle_segment_ids(
+    bundle: PreparedDatasetBundle,
+    offset: int,
+    clip_url_overrides: dict[int, str] | None = None,
+) -> PreparedDatasetBundle:
+    """Shift all segment IDs in a bundle by ``offset`` for safe append publishing."""
+    if offset <= 0:
+        return bundle
+    from dataclasses import replace
+
+    shifted_segments = []
+    for seg in bundle.segments:
+        new_id = seg.segment_id + offset
+        new_clip_name = f"segment_{new_id}.opus" if seg.clip_file_name else None
+        new_clip_url = (
+            clip_url_overrides.get(new_id, seg.clip_url)
+            if clip_url_overrides is not None
+            else seg.clip_url
+        )
+        shifted_segments.append(
+            replace(
+                seg,
+                segment_id=new_id,
+                clip_file_name=new_clip_name,
+                clip_url=new_clip_url,
+            )
+        )
+    shifted_postings = [
+        {**posting, "segment_id": int(posting["segment_id"]) + offset}
+        for posting in bundle.yamnet_postings
+    ]
+    return PreparedDatasetBundle(
+        dataset_id=bundle.dataset_id,
+        label=bundle.label,
+        language=bundle.language,
+        dataset_version=bundle.dataset_version,
+        active_indexes=bundle.active_indexes,
+        is_default=bundle.is_default,
+        segments=shifted_segments,
+        yamnet_postings=shifted_postings,
+    )
+
+
+def get_next_segment_id_offset(
+    dataset_id: str,
+    database_url: str | None = None,
+) -> int:
+    """Return ``MAX(segment_id) + 1`` for ``dataset_id`` in Neon (0 if empty)."""
+    resolved_url = (database_url or os.getenv("DATABASE_URL", "")).strip()
+    if not resolved_url:
+        raise ValueError("DATABASE_URL is required to query Neon Postgres.")
+    import psycopg
+
+    with psycopg.connect(resolved_url) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT COALESCE(MAX(segment_id), -1) + 1 FROM audio_segments WHERE dataset_id = %s",
+                (dataset_id,),
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row and row[0] is not None else 0
+
+
 def publish_bundle_to_neon(
     bundle: PreparedDatasetBundle,
     database_url: str | None = None,
+    append: bool = False,
 ) -> None:
     """Write a `PreparedDatasetBundle` into Neon Postgres using `psycopg`."""
     resolved_url = (database_url or os.getenv("DATABASE_URL", "")).strip()
@@ -397,8 +462,9 @@ def publish_bundle_to_neon(
                 ),
             )
 
-            cur.execute("DELETE FROM segment_yamnet_postings WHERE dataset_id = %s", (bundle.dataset_id,))
-            cur.execute("DELETE FROM audio_segments WHERE dataset_id = %s", (bundle.dataset_id,))
+            if not append:
+                cur.execute("DELETE FROM segment_yamnet_postings WHERE dataset_id = %s", (bundle.dataset_id,))
+                cur.execute("DELETE FROM audio_segments WHERE dataset_id = %s", (bundle.dataset_id,))
 
             segment_params = [
                 (
@@ -467,6 +533,18 @@ def publish_bundle_to_neon(
                         class_rank = EXCLUDED.class_rank
                     """,
                     posting_params,
+                )
+            if append:
+                cur.execute(
+                    """
+                    UPDATE datasets
+                    SET total_segments = (
+                            SELECT COUNT(*) FROM audio_segments WHERE dataset_id = %s
+                        ),
+                        updated_at = NOW()
+                    WHERE id = %s
+                    """,
+                    (bundle.dataset_id, bundle.dataset_id),
                 )
         conn.commit()
     logger.info(

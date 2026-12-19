@@ -51,8 +51,13 @@ export interface DatasetInfo {
   id: string;
   label: string;
   language: string;
+  total_segments?: number;
   active_indexes: SearchIndex[];
   dataset_version?: string;
+  embedding_models?: {
+    text?: string;
+    audio?: string;
+  };
 }
 
 export interface DatasetsResponse {
@@ -86,4 +91,30 @@ export interface AgentChatMessage {
   content: string;
   question?: string;
   feedback?: "thumbsUp" | "thumbsDown";
+}
+
+export interface IngestionJob {
+  id: number;
+  youtube_url: string;
+  dataset_mode: "existing" | "new";
+  dataset_id: string;
+  dataset_label: string | null;
+  language: string;
+  audio_embedding_source: string;
+  status: "queued" | "running" | "completed" | "failed";
+  status_message: string | null;
+  error_message: string | null;
+  segments_published: number | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface IngestRequestPayload {
+  youtube_url: string;
+  dataset_mode: "existing" | "new";
+  dataset_id: string;
+  dataset_label?: string;
+  language?: string;
+  audio_embedding_source?: "auto" | "embeddinggemma" | "gemini" | "clap";
 }

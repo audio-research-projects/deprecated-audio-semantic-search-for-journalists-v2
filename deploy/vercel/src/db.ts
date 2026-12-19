@@ -11,6 +11,7 @@
 
 import { neon } from "@neondatabase/serverless";
 import {
+  configuredEmbeddingModels,
   generateAudioQueryEmbedding,
   generateTextQueryEmbedding,
   toPgVectorLiteral,
@@ -153,16 +154,54 @@ export async function resolveDatasetMeta(datasetId?: string): Promise<DatasetMet
   };
 }
 
+function shortModelName(model: string): string {
+  const parts = model.split("/");
+  return parts[parts.length - 1] || model;
+}
+
 export async function listDatasets(): Promise<Array<Record<string, unknown>>> {
   const sql = getSql();
-  const rows = await sql`SELECT * FROM datasets ORDER BY is_default DESC, id ASC`;
-  return rows.map((row) => ({
-    id: String(row.id),
-    label: String(row.label ?? row.id),
-    language: String(row.language ?? "es"),
-    active_indexes: Array.isArray(row.active_indexes) ? row.active_indexes : [],
-    dataset_version: row.dataset_version ? String(row.dataset_version) : null,
-  }));
+  const [rows, dimRows] = await Promise.all([
+    sql`SELECT * FROM datasets ORDER BY is_default DESC, id ASC`,
+    sql`
+      SELECT dataset_id,
+             min(vector_dims(text_embedding)) AS text_dim,
+             min(vector_dims(audio_embedding)) AS audio_dim
+      FROM audio_segments
+      GROUP BY dataset_id
+    `,
+  ]);
+  const dimsByDataset = new Map<string, { textDim: number | null; audioDim: number | null }>();
+  for (const r of dimRows) {
+    dimsByDataset.set(String(r.dataset_id), {
+      textDim: r.text_dim != null ? Number(r.text_dim) : null,
+      audioDim: r.audio_dim != null ? Number(r.audio_dim) : null,
+    });
+  }
+  const models = configuredEmbeddingModels();
+  return rows.map((row) => {
+    const id = String(row.id);
+    const activeIndexes = Array.isArray(row.active_indexes) ? (row.active_indexes as string[]) : [];
+    const dims = dimsByDataset.get(id);
+    const embeddingModels: Record<string, string> = {};
+    if (activeIndexes.includes("text")) {
+      const name = shortModelName(models.textModel);
+      embeddingModels.text = dims?.textDim ? `${name} (${dims.textDim}d)` : name;
+    }
+    if (activeIndexes.includes("audio")) {
+      const name = shortModelName(models.audioModel);
+      embeddingModels.audio = dims?.audioDim ? `${name} (${dims.audioDim}d)` : name;
+    }
+    return {
+      id,
+      label: String(row.label ?? id),
+      language: String(row.language ?? "es"),
+      total_segments: Number(row.total_segments ?? 0),
+      active_indexes: activeIndexes,
+      dataset_version: row.dataset_version ? String(row.dataset_version) : null,
+      embedding_models: embeddingModels,
+    };
+  });
 }
 
 export async function searchSemanticNeon(
@@ -409,4 +448,122 @@ export function serializeAgentResults(
     if (seg.yamnet_matched_classes) item.yamnet_matched_classes = seg.yamnet_matched_classes;
     return item;
   });
+}
+
+export interface IngestionJobRecord {
+  id: number;
+  youtube_url: string;
+  dataset_mode: "existing" | "new";
+  dataset_id: string;
+  dataset_label: string | null;
+  language: string;
+  audio_embedding_source: string;
+  status: "queued" | "running" | "completed" | "failed";
+  status_message: string | null;
+  error_message: string | null;
+  segments_published: number | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+let ingestionJobsTableEnsured = false;
+
+async function ensureIngestionJobsTable(): Promise<void> {
+  if (ingestionJobsTableEnsured) return;
+  const sql = getSql();
+  await sql`
+    CREATE TABLE IF NOT EXISTS ingestion_jobs (
+      id BIGSERIAL PRIMARY KEY,
+      youtube_url TEXT NOT NULL,
+      dataset_mode TEXT NOT NULL CHECK (dataset_mode IN ('existing', 'new')),
+      dataset_id TEXT NOT NULL,
+      dataset_label TEXT,
+      language TEXT NOT NULL DEFAULT 'es',
+      audio_embedding_source TEXT NOT NULL DEFAULT 'auto',
+      status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+      status_message TEXT,
+      error_message TEXT,
+      segments_published INTEGER,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      started_at TIMESTAMPTZ,
+      finished_at TIMESTAMPTZ
+    )
+  `;
+  ingestionJobsTableEnsured = true;
+}
+
+function rowToIngestionJob(row: Record<string, unknown>): IngestionJobRecord {
+  return {
+    id: Number(row.id),
+    youtube_url: String(row.youtube_url),
+    dataset_mode: row.dataset_mode === "new" ? "new" : "existing",
+    dataset_id: String(row.dataset_id),
+    dataset_label: row.dataset_label ? String(row.dataset_label) : null,
+    language: String(row.language ?? "es"),
+    audio_embedding_source: String(row.audio_embedding_source ?? "auto"),
+    status: String(row.status) as IngestionJobRecord["status"],
+    status_message: row.status_message ? String(row.status_message) : null,
+    error_message: row.error_message ? String(row.error_message) : null,
+    segments_published: row.segments_published != null ? Number(row.segments_published) : null,
+    created_at: String(row.created_at),
+    started_at: row.started_at ? String(row.started_at) : null,
+    finished_at: row.finished_at ? String(row.finished_at) : null,
+  };
+}
+
+export async function createIngestionJobNeon(payload: {
+  youtube_url: string;
+  dataset_mode: "existing" | "new";
+  dataset_id: string;
+  dataset_label?: string;
+  language: string;
+  audio_embedding_source: string;
+}): Promise<IngestionJobRecord> {
+  await ensureIngestionJobsTable();
+  const sql = getSql();
+  const existing = await sql`SELECT id, label, language FROM datasets WHERE id = ${payload.dataset_id} LIMIT 1`;
+
+  if (payload.dataset_mode === "existing" && !existing.length) {
+    throw new Error(`El dataset '${payload.dataset_id}' no existe en Neon.`);
+  }
+  if (payload.dataset_mode === "new" && existing.length) {
+    throw new Error(`El dataset '${payload.dataset_id}' ya existe. Elegí modo "Dataset existente" o usá otro ID.`);
+  }
+
+  const label =
+    payload.dataset_label ||
+    (existing[0]?.label ? String(existing[0].label) : payload.dataset_id);
+  const language =
+    payload.dataset_mode === "existing" && existing[0]?.language
+      ? String(existing[0].language)
+      : payload.language;
+
+  const rows = await sql`
+    INSERT INTO ingestion_jobs (
+      youtube_url, dataset_mode, dataset_id, dataset_label, language, audio_embedding_source, status_message
+    ) VALUES (
+      ${payload.youtube_url},
+      ${payload.dataset_mode},
+      ${payload.dataset_id},
+      ${label},
+      ${language},
+      ${payload.audio_embedding_source},
+      ${"En cola esperando worker Python (scripts/ingest_worker.py)"}
+    )
+    RETURNING *
+  `;
+  return rowToIngestionJob(rows[0] as Record<string, unknown>);
+}
+
+export async function listIngestionJobsNeon(limit = 25): Promise<IngestionJobRecord[]> {
+  await ensureIngestionJobsTable();
+  const sql = getSql();
+  const rows = await sql`
+    SELECT * FROM ingestion_jobs
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `;
+  return rows.map((row) => rowToIngestionJob(row as Record<string, unknown>));
 }

@@ -24,7 +24,11 @@ Reglas:
 8. Para cada hallazgo, cita archivo de origen, timestamp de inicio y fin, e índice consultado.
    Usa exactamente el campo search_index_label devuelto por la tool.
 9. Si no hay resultados, dilo claramente y sugiere una reformulación.
-10. Si un hallazgo trae clip_url, incluí un enlace Markdown con el texto "▶ Reproducir audio" usando esa URL.`;
+10. Si un hallazgo trae clip_url, incluí un enlace Markdown con el texto "▶ Reproducir audio" copiando clip_url literalmente tal cual viene (incluyendo rutas relativas como /api/clips/...). Nunca agregues un dominio (como https://example.com) ni alteres la URL.`;
+
+export function sanitizeClipLinks(reply: string): string {
+  return reply.replace(/\]\(https?:\/\/[^/\s)]+(\/api\/clips\/[^)\s]+)\)/gi, "]($1)");
+}
 
 interface ChatMessage {
   role: "user" | "assistant";
@@ -148,7 +152,7 @@ async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     res.status(200).json({
-      reply: result.text || "No obtuve respuesta del agente.",
+      reply: result.text ? sanitizeClipLinks(result.text) : "No obtuve respuesta del agente.",
     });
   } catch (error) {
     console.error("Agent chat failed:", error);

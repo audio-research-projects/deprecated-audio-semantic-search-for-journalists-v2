@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from src.neon_exporter import (
+    offset_bundle_segment_ids,
     SCHEMA_SQL_PATH,
     format_pgvector,
     prepare_dataset_bundle,
@@ -227,3 +228,18 @@ def test_upload_clip_to_vercel_blob_sends_put_request(tmp_path: Path):
 def test_prepare_dataset_bundle_raises_when_missing_pickle(tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         prepare_dataset_bundle(tmp_path / "nonexistent")
+
+
+def test_offset_bundle_segment_ids_shifts_segments_clips_and_postings(tmp_path):
+    dataset_dir = _create_fake_dataset(tmp_path)
+    bundle = prepare_dataset_bundle(
+        dataset_dir,
+        dataset_id="debate",
+        label="Debate",
+        language="es",
+        release="2026-10-19",
+    )
+    shifted = offset_bundle_segment_ids(bundle, 1000)
+    assert [s.segment_id for s in shifted.segments] == [1000, 1001]
+    assert [s.clip_file_name for s in shifted.segments] == ["segment_1000.opus", "segment_1001.opus"]
+    assert all(p["segment_id"] >= 1000 for p in shifted.yamnet_postings)

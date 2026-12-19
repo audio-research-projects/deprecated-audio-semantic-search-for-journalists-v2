@@ -42,6 +42,9 @@ h1 { font-family: Georgia, "Times New Roman", serif; font-size: clamp(2.2rem, 5v
 .dataset-row { align-items: center; display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 2px 0; min-height: 32px; }
 .dataset-row .notice { margin: 0; padding: 6px 10px; }
 .dataset-picker { align-items: center; color: #46544e; display: inline-flex; font-size: .9rem; font-weight: 600; gap: 8px; }
+.dataset-embeddings { align-items: center; color: #56645d; display: inline-flex; flex-wrap: wrap; font-size: .8rem; gap: 6px; }
+.dataset-embeddings-label { font-weight: 600; }
+.dataset-embedding-pill { background: #f1f4ef; border: 1px solid #d5dcd3; border-radius: 999px; color: #36453e; padding: 2px 8px; }
 .controls-row { align-items: center; display: flex; flex-wrap: wrap; gap: 14px 25px; margin: 13px 2px 0; }
 .toggle { align-items: center; display: inline-flex; font-size: .9rem; gap: 5px; }
 .toggle input { accent-color: #12664f; }
@@ -253,3 +256,30 @@ select { background: #fffefa; border: 1px solid #b7c0b8; border-radius: 4px; pad
   .context { display: none; }
   .result-card { padding: 11px; }
 }
+
+.admin-drawer { background: #fffefa; border-left: 1px solid #d4d8ce; bottom: 0; box-shadow: -8px 0 28px rgba(31, 41, 35, .14); display: flex; flex-direction: column; max-width: 100vw; position: fixed; right: 0; top: 0; width: 440px; z-index: 45; }
+.admin-drawer > header { align-items: center; border-bottom: 1px solid #e1e4dc; display: flex; justify-content: space-between; padding: 14px 16px; }
+.admin-header-actions { display: flex; gap: 8px; }
+.admin-body { display: flex; flex: 1; flex-direction: column; gap: 18px; overflow-y: auto; padding: 16px; }
+.admin-form { display: flex; flex-direction: column; gap: 12px; }
+.admin-form label { color: #36453e; display: flex; flex-direction: column; font-size: .86rem; font-weight: 600; gap: 4px; }
+.admin-form input, .admin-form select { border: 1px solid #b7c0b8; border-radius: 4px; font-size: .92rem; padding: 8px 10px; }
+.admin-mode-group { border: 1px solid #dce1d8; border-radius: 5px; display: flex; gap: 16px; margin: 0; padding: 8px 12px; }
+.admin-mode-group legend { color: #46544e; font-size: .82rem; font-weight: 600; padding: 0 4px; }
+.admin-mode-group label { flex-direction: row; font-weight: 500; }
+.admin-new-dataset { background: #f7f9f5; border: 1px solid #dfe5dc; border-radius: 5px; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
+.admin-hint { color: #637069; font-size: .8rem; margin: 0; }
+.admin-jobs { border-top: 1px solid #e1e4dc; display: flex; flex-direction: column; gap: 10px; padding-top: 14px; }
+.admin-jobs-header { align-items: center; display: flex; justify-content: space-between; }
+.admin-job-list { display: flex; flex-direction: column; gap: 10px; list-style: none; margin: 0; padding: 0; }
+.admin-job-item { background: #f9faf7; border: 1px solid #dfe4db; border-radius: 5px; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; }
+.admin-job-top { align-items: center; display: flex; flex-wrap: wrap; font-size: .84rem; gap: 6px; }
+.admin-job-url { color: #4d5c55; font-size: .78rem; margin: 0; overflow-wrap: anywhere; }
+.admin-job-msg { color: #3d4b44; font-size: .8rem; margin: 0; }
+.admin-job-err { color: #a12b2b; font-size: .8rem; margin: 0; }
+.job-mode { color: #6a736d; font-size: .76rem; }
+.job-badge { border-radius: 999px; font-size: .72rem; font-weight: 700; padding: 2px 8px; text-transform: uppercase; }
+.job-queued { background: #eef2e8; color: #4a5a44; }
+.job-running { background: #e3f0ff; color: #19539b; }
+.job-completed { background: #dcf3e8; color: #116248; }
+.job-failed { background: #fbe5e5; color: #9c2424; }

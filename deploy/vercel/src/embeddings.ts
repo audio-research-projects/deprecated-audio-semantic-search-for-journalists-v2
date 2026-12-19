@@ -168,6 +168,23 @@ async function embedWithEmbeddingGemma(text: string): Promise<number[]> {
   return l2Normalize(data.embedding);
 }
 
+export interface ConfiguredEmbeddingModels {
+  textProvider: EmbeddingProvider;
+  textModel: string;
+  audioProvider: EmbeddingProvider;
+  audioModel: string;
+}
+
+export function configuredEmbeddingModels(): ConfiguredEmbeddingModels {
+  const textProvider = (process.env.TEXT_EMBEDDING_PROVIDER ?? "huggingface").toLowerCase() as EmbeddingProvider;
+  const textModel = process.env.TEXT_EMBEDDING_MODEL?.trim() || "sentence-transformers/all-MiniLM-L6-v2";
+  const audioProvider = (process.env.AUDIO_EMBEDDING_PROVIDER ?? "embeddinggemma").toLowerCase() as EmbeddingProvider;
+  const defaultAudioModel =
+    audioProvider === "embeddinggemma" ? "google/embeddinggemma-2" : "gemini-embedding-2";
+  const audioModel = process.env.AUDIO_EMBEDDING_MODEL?.trim() || defaultAudioModel;
+  return { textProvider, textModel, audioProvider, audioModel };
+}
+
 export async function generateTextQueryEmbedding(query: string): Promise<number[]> {
   // The deployed corpus stores 384d MiniLM vectors; keep the query encoder aligned
   // until the complete corpus is re-embedded with another model.

@@ -12,6 +12,7 @@
 
 import express from "express";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import adminIngest from "./api/admin/ingest.js";
 import agentChat from "./api/agent-chat.js";
 import clip from "./api/clips/[segmentId].js";
 import corpus from "./api/corpus.js";
@@ -42,6 +43,7 @@ app.all("/api/search", mount(search));
 app.all("/api/search/plan", mount(searchPlan));
 app.all("/api/agent-chat", mount(agentChat));
 app.all("/api/feedback", mount(feedback));
+app.all("/api/admin/ingest", mount(adminIngest));
 app.all("/api/clips/:segmentId", mount(clip));
 app.all("/api/segments/:segmentId", mount(segment));
 

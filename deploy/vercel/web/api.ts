@@ -1,6 +1,8 @@
 import type {
   AgentChatMessage,
   DatasetsResponse,
+  IngestionJob,
+  IngestRequestPayload,
   SearchRequest,
   SearchResponse,
 } from "./types";
@@ -66,4 +68,34 @@ export async function submitAgentFeedback(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function fetchAdminJobs(adminToken: string): Promise<{ jobs: IngestionJob[] }> {
+  const response = await fetch(`${apiBaseUrl}/api/admin/ingest`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new Error(payload?.detail || `Error de autenticación admin (${response.status}).`);
+  }
+  return (await response.json()) as { jobs: IngestionJob[] };
+}
+
+export async function submitAdminIngest(
+  adminToken: string,
+  body: IngestRequestPayload,
+): Promise<{ job: IngestionJob }> {
+  const response = await fetch(`${apiBaseUrl}/api/admin/ingest`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${adminToken}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new Error(payload?.detail || `No se pudo encolar la ingesta (${response.status}).`);
+  }
+  return (await response.json()) as { job: IngestionJob };
 }
