@@ -10,6 +10,7 @@
  */
 
 import { neon } from "@neondatabase/serverless";
+import { issueSignedToken, presignUrl } from "@vercel/blob";
 import {
   generateAudioQueryEmbedding,
   generateTextQueryEmbedding,
@@ -84,6 +85,78 @@ function getSql() {
     throw new Error("DATABASE_URL is not configured. Set your Neon Postgres connection string.");
   }
   return neon(url);
+}
+
+const CLIP_URL_TTL_MS = 60 * 60 * 1000;
+const CLIP_URL_REFRESH_MS = 5 * 60 * 1000;
+const clipUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+// Vercel Functions receive the OIDC credential as the `x-vercel-oidc-token`
+// request header (not as an env var in nitro/Express services). server.ts
+// middleware captures it per request so blob URLs can be presigned.
+let requestOidcToken: string | undefined;
+
+export function setRequestOidcToken(token?: string): void {
+  requestOidcToken = token;
+}
+
+function blobOidcToken(): string | undefined {
+  return requestOidcToken?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim();
+}
+
+function blobSigningConfigured(): boolean {
+  return Boolean(blobOidcToken() && process.env.BLOB_STORE_ID?.trim());
+}
+
+async function presignClipPath(pathname: string): Promise<string> {
+  const now = Date.now();
+  const cached = clipUrlCache.get(pathname);
+  if (cached && cached.expiresAt - now > CLIP_URL_REFRESH_MS) return cached.url;
+  const validUntil = now + CLIP_URL_TTL_MS;
+  const { delegationToken, clientSigningToken } = await issueSignedToken({
+    oidcToken: blobOidcToken(),
+    storeId: process.env.BLOB_STORE_ID?.trim(),
+    pathname,
+    operations: ["get"],
+    validUntil,
+  });
+  const { presignedUrl } = await presignUrl(
+    { delegationToken, clientSigningToken },
+    { operation: "get", pathname, access: "private", validUntil },
+  );
+  clipUrlCache.set(pathname, { url: presignedUrl, expiresAt: validUntil });
+  return presignedUrl;
+}
+
+function clipPathname(value: string): string | null {
+  if (!/^https?:\/\//i.test(value)) return value;
+  try {
+    const url = new URL(value);
+    if (!url.hostname.endsWith(".blob.vercel-storage.com")) return null;
+    return url.pathname.replace(/^\//, "");
+  } catch {
+    return null;
+  }
+}
+
+async function resolveSegmentClipUrl(segment: SegmentRecord): Promise<void> {
+  const value = segment.clip_url;
+  console.log(
+    `[clip-sign] value=${value ? "set" : "null"} configured=${blobSigningConfigured()} ` +
+      `oidc=${process.env.VERCEL_OIDC_TOKEN?.length ?? 0} store=${process.env.BLOB_STORE_ID ?? "none"}`,
+  );
+  if (!value || !blobSigningConfigured()) return;
+  const pathname = clipPathname(value);
+  if (!pathname) return;
+  try {
+    segment.clip_url = await presignClipPath(pathname);
+  } catch (error) {
+    console.error("Failed to presign clip URL:", error);
+  }
+}
+
+async function resolveClipUrls(segments: SegmentRecord[]): Promise<void> {
+  await Promise.all(segments.map(resolveSegmentClipUrl));
 }
 
 function rowToSegment(row: Record<string, unknown>, includeSentiment = false): SegmentRecord {
@@ -191,6 +264,7 @@ export async function searchSemanticNeon(
       distance: 1 - similarity,
     };
   });
+  await resolveClipUrls(results.map((r) => r.segment));
   return { results, meta };
 }
 
@@ -227,6 +301,7 @@ export async function searchAudioNeon(
       distance: 1 - similarity,
     };
   });
+  await resolveClipUrls(results.map((r) => r.segment));
   return { results, translatedQuery, meta };
 }
 
@@ -320,6 +395,7 @@ export async function searchYamnetNeon(
     similarity: rankScore,
     distance: 1 - rankScore,
   }));
+  await resolveClipUrls(results.map((r) => r.segment));
 
   return { results, translatedQuery, meta };
 }
@@ -336,7 +412,9 @@ export async function getSegmentInfoNeon(
     LIMIT 1
   `;
   if (!rows.length) return null;
-  return rowToSegment(rows[0] as Record<string, unknown>, true);
+  const segment = rowToSegment(rows[0] as Record<string, unknown>, true);
+  await resolveSegmentClipUrl(segment);
+  return segment;
 }
 
 export async function getAudioClassesNeon(

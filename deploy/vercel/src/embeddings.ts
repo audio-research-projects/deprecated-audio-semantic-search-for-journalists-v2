@@ -129,12 +129,17 @@ async function embedWithGemini(text: string, model: string): Promise<number[]> {
   return l2Normalize(values);
 }
 
+function embeddingApiKeyHeaders(): Record<string, string> {
+  const key = (process.env.EMBEDDING_API_KEY ?? process.env.CUSTOM_EMBEDDING_API_KEY)?.trim();
+  return key ? { "x-api-key": key } : {};
+}
+
 async function embedWithCustomEndpoint(text: string, modality: "text" | "audio"): Promise<number[]> {
   const baseUrl = process.env.CUSTOM_EMBEDDING_API_URL?.trim().replace(/\/$/, "");
   if (!baseUrl) throw new Error("CUSTOM_EMBEDDING_API_URL is required for custom embeddings.");
   const response = await fetch(`${baseUrl}/embed`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...embeddingApiKeyHeaders() },
     body: JSON.stringify({ text, modality }),
   });
   if (!response.ok) {
@@ -163,7 +168,7 @@ async function embedWithEmbeddingGemma(text: string, modality: "text" | "audio")
   }
   const response = await fetch(`${baseUrl}/embed`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...embeddingApiKeyHeaders() },
     body: JSON.stringify({ text, modality }),
   });
   if (!response.ok) {

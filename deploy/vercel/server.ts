@@ -20,6 +20,7 @@ import health from "./api/health.js";
 import search from "./api/search.js";
 import searchPlan from "./api/search/plan.js";
 import segment from "./api/segments/[segmentId].js";
+import { setRequestOidcToken } from "./src/db.js";
 
 type ApiHandler = (req: VercelRequest, res: VercelResponse) => unknown | Promise<unknown>;
 
@@ -33,6 +34,11 @@ const mount =
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+app.use((req, _res, next) => {
+  const token = req.headers["x-vercel-oidc-token"];
+  setRequestOidcToken(typeof token === "string" ? token : undefined);
+  next();
+});
 
 app.all("/api/health", mount(health));
 app.all("/api/datasets", mount(datasets));
@@ -42,11 +48,13 @@ app.all("/api/search/plan", mount(searchPlan));
 app.all("/api/agent-chat", mount(agentChat));
 app.all("/api/feedback", mount(feedback));
 // Vercel puts dynamic-segment params in req.query; Express puts them in req.params.
+// Express 5 defines req.query as a getter-only property, so use defineProperty.
 app.all("/api/segments/:segmentId", (req, res, next) => {
-  (req as unknown as VercelRequest).query = {
-    ...req.query,
-    segmentId: req.params.segmentId,
-  } as VercelRequest["query"];
+  Object.defineProperty(req, "query", {
+    value: { ...req.query, segmentId: req.params.segmentId },
+    writable: true,
+    configurable: true,
+  });
   return mount(segment)(req, res, next);
 });
 
