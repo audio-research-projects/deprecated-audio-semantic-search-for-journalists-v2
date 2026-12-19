@@ -24,7 +24,7 @@ from src.yamnet_inverted_index import (
 logger = logging.getLogger(__name__)
 
 _MIN_SEGMENT_DURATION_ENV = "MIN_SEGMENT_DURATION_SECONDS"
-_DEFAULT_MIN_SEGMENT_DURATION_SECONDS = 5.0
+_DEFAULT_MIN_SEGMENT_DURATION_SECONDS = 0.0
 
 
 def _configured_min_segment_duration() -> float:
@@ -69,6 +69,7 @@ class AudioSearchEngine:
         self._active_embeddings: set[str] | None = None
         self._active_classifiers: set[str] | None = None
         self._dataset_version: str | None = None
+        self._query_language: str | None = os.getenv("QUERY_LANGUAGE")
         self._segment_positions: dict[int, int] = {}
         self._yamnet_inverted_index: dict[str, list[dict[str, object]]] = {}
         self._min_segment_duration_seconds = _configured_min_segment_duration()
@@ -92,6 +93,13 @@ class AudioSearchEngine:
             manifest_path = self.dataset_path / "final" / "dataset_manifest.json"
             if manifest_path.exists():
                 manifest = json.loads(manifest_path.read_text())
+                language = manifest.get("language")
+                if language in {"es", "pt", "en"}:
+                    self._query_language = language
+                elif language == "auto":
+                    counts = manifest.get("languages", {})
+                    if counts:
+                        self._query_language = max(counts, key=counts.get)
                 active_embeddings = manifest.get("active_embeddings")
                 if isinstance(active_embeddings, list):
                     self._active_embeddings = {str(name) for name in active_embeddings}
@@ -193,6 +201,11 @@ class AudioSearchEngine:
         return self._dataset_version
 
     @property
+    def query_language(self) -> str | None:
+        """Primary language used to translate queries for this dataset."""
+        return getattr(self, "_query_language", os.getenv("QUERY_LANGUAGE"))
+
+    @property
     def min_segment_duration_seconds(self) -> float:
         """Minimum strict duration for segments returned by searches."""
         return getattr(
@@ -283,7 +296,10 @@ class AudioSearchEngine:
                 "YAMNet classes not available. Reprocess the dataset with yamnet enabled."
             )
 
-        translated_query = translate_to_english(query_text, source_language=source_language)
+        translated_query = translate_to_english(
+            query_text,
+            source_language=source_language or self.query_language,
+        )
         query_tokens = normalized_audio_class_tokens(translated_query)
         if not query_tokens:
             return []
@@ -380,7 +396,7 @@ class AudioSearchEngine:
             raise RuntimeError("Audio index not loaded")
 
         query_embedding = self.clap_model.generate_text_embedding(
-            query_text, source_language=source_language
+            query_text, source_language=source_language or self.query_language
         )
         similarities, indices = search_faiss_index(
             self._audio_index,

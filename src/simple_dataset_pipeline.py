@@ -103,6 +103,9 @@ def _file_fingerprint(path: Path) -> dict[str, int | str]:
 def _pipeline_signature(
     *,
     whisper_model: str,
+    transcription_backend: str = "openai-whisper",
+    transcription_device: str = "auto",
+    transcription_compute_type: str = "int8",
     language: str | None,
     chunk_strategy: str,
     chunk_duration_sec: float,
@@ -119,6 +122,9 @@ def _pipeline_signature(
     """Settings whose changes invalidate previously generated file artifacts."""
     return {
         "whisper_model": whisper_model,
+        "transcription_backend": transcription_backend,
+        "transcription_device": transcription_device,
+        "transcription_compute_type": transcription_compute_type,
         "language": language,
         "chunking": {
             "strategy": chunk_strategy,
@@ -191,6 +197,9 @@ def run_pipeline(
     input_dir: str,
     output_dir: str,
     whisper_model: str = "base",
+    transcription_backend: str = "openai-whisper",
+    transcription_device: str = "auto",
+    transcription_compute_type: str = "int8",
     batch_size: int = 8,
     language: str | None = None,
     chunk_strategy: str = "whisper",
@@ -228,6 +237,10 @@ def run_pipeline(
             "audio_window_overlap_sec must be non-negative and smaller than "
             "audio_window_duration_sec"
         )
+    if language not in (None, "es", "pt", "en"):
+        raise ValueError("language must be one of es, pt, en, or None for auto-detection")
+    if transcription_backend not in ("openai-whisper", "faster-whisper"):
+        raise ValueError("transcription_backend must be openai-whisper or faster-whisper")
 
     setup_logging(verbose)
     embedding_config = load_embedding_config(embeddings_config_path)
@@ -260,6 +273,9 @@ def run_pipeline(
     state_path = final_dir / "ingestion_state.json"
     signature = _pipeline_signature(
         whisper_model=whisper_model,
+        transcription_backend=transcription_backend,
+        transcription_device=transcription_device,
+        transcription_compute_type=transcription_compute_type,
         language=language,
         chunk_strategy=chunk_strategy,
         chunk_duration_sec=chunk_duration_sec,
@@ -334,7 +350,14 @@ def run_pipeline(
         changed_wavs.append(
             Path(convert_audio(str(source_paths[name]), str(converted_dir), force=True))
         )
-    raw_segments = transcribe_files(changed_wavs, model_name=whisper_model, language=language)
+    raw_segments = transcribe_files(
+        changed_wavs,
+        model_name=whisper_model,
+        language=language,
+        backend=transcription_backend,
+        device=transcription_device,
+        compute_type=transcription_compute_type,
+    )
     new_segments = ChunkingProcessor(
         ChunkingConfig(
             strategy=chunk_strategy,
@@ -653,6 +676,14 @@ def run_pipeline(
         "total_segments": len(df),
         "total_audio_files": df["original_file_name"].nunique(),
         "whisper_model": whisper_model,
+        "language": language or "auto",
+        "transcription": {
+            "backend": transcription_backend,
+            "model": whisper_model,
+            "device": transcription_device,
+            "compute_type": transcription_compute_type,
+            "requested_language": language or "auto",
+        },
         "chunking": {
             "strategy": chunk_strategy,
             "duration_sec": chunk_duration_sec,
@@ -727,6 +758,9 @@ def run_pipeline(
             "input_dir": str(input_dir),
             "output_dir": str(output_dir),
             "whisper_model": whisper_model,
+            "transcription_backend": transcription_backend,
+            "transcription_device": transcription_device,
+            "transcription_compute_type": transcription_compute_type,
             "batch_size": batch_size,
             "language": language,
             "chunk_strategy": chunk_strategy,
@@ -772,11 +806,23 @@ def main():
         required=os.getenv("DATASET_OUTPUT") is None,
         help="Directorio de salida del dataset (default: variable de entorno DATASET_OUTPUT)",
     )
+    parser.add_argument("--whisper-model", default="base", help="Nombre/tamaño del modelo Whisper")
     parser.add_argument(
-        "--whisper-model", default="base", choices=["tiny", "base", "small", "medium", "large"]
+        "--transcription-backend",
+        choices=["openai-whisper", "faster-whisper"],
+        default=os.getenv("TRANSCRIPTION_BACKEND", "openai-whisper"),
+    )
+    parser.add_argument("--transcription-device", default=os.getenv("TRANSCRIPTION_DEVICE", "auto"))
+    parser.add_argument(
+        "--transcription-compute-type", default=os.getenv("TRANSCRIPTION_COMPUTE_TYPE", "int8")
     )
     parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--language", default=None, help="Forzar idioma (ej: es, en)")
+    parser.add_argument(
+        "--language",
+        choices=["auto", "es", "pt", "en"],
+        default=os.getenv("AUDIO_LANGUAGE", "auto"),
+        help="Idioma del audio: auto, es, pt o en",
+    )
     parser.add_argument(
         "--chunk-strategy", default="whisper", choices=["whisper", "fixed", "sentence", "paragraph"]
     )
@@ -827,8 +873,11 @@ def main():
         input_dir=args.input,
         output_dir=args.output,
         whisper_model=args.whisper_model,
+        transcription_backend=args.transcription_backend,
+        transcription_device=args.transcription_device,
+        transcription_compute_type=args.transcription_compute_type,
         batch_size=args.batch_size,
-        language=args.language,
+        language=None if args.language == "auto" else args.language,
         chunk_strategy=args.chunk_strategy,
         chunk_duration_sec=args.chunk_duration,
         chunk_overlap_sec=args.chunk_overlap,

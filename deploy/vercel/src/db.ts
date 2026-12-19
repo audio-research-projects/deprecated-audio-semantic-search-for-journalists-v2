@@ -10,7 +10,6 @@
  */
 
 import { neon } from "@neondatabase/serverless";
-import { issueSignedToken, presignUrl } from "@vercel/blob";
 import {
   generateAudioQueryEmbedding,
   generateTextQueryEmbedding,
@@ -74,9 +73,9 @@ export function normalizedAudioClassTokens(value: string): string[] {
 
 export function configuredMinDurationSeconds(): number {
   const raw = process.env.MIN_SEGMENT_DURATION_SECONDS?.trim();
-  if (!raw) return 5.0;
+  if (!raw) return 0.0;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 5.0;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0.0;
 }
 
 function getSql() {
@@ -87,75 +86,11 @@ function getSql() {
   return neon(url);
 }
 
-const CLIP_URL_TTL_MS = 60 * 60 * 1000;
-const CLIP_URL_REFRESH_MS = 5 * 60 * 1000;
-const clipUrlCache = new Map<string, { url: string; expiresAt: number }>();
-
-// Vercel Functions receive the OIDC credential as the `x-vercel-oidc-token`
-// request header (not as an env var in nitro/Express services). server.ts
-// middleware captures it per request so blob URLs can be presigned.
-let requestOidcToken: string | undefined;
-
-export function setRequestOidcToken(token?: string): void {
-  requestOidcToken = token;
-}
-
-function blobOidcToken(): string | undefined {
-  return requestOidcToken?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim();
-}
-
-function blobSigningConfigured(): boolean {
-  return Boolean(blobOidcToken() && process.env.BLOB_STORE_ID?.trim());
-}
-
-async function presignClipPath(pathname: string): Promise<string> {
-  const now = Date.now();
-  const cached = clipUrlCache.get(pathname);
-  if (cached && cached.expiresAt - now > CLIP_URL_REFRESH_MS) return cached.url;
-  const validUntil = now + CLIP_URL_TTL_MS;
-  const { delegationToken, clientSigningToken } = await issueSignedToken({
-    oidcToken: blobOidcToken(),
-    storeId: process.env.BLOB_STORE_ID?.trim(),
-    pathname,
-    operations: ["get"],
-    validUntil,
-  });
-  const { presignedUrl } = await presignUrl(
-    { delegationToken, clientSigningToken },
-    { operation: "get", pathname, access: "private", validUntil },
-  );
-  clipUrlCache.set(pathname, { url: presignedUrl, expiresAt: validUntil });
-  return presignedUrl;
-}
-
-function clipPathname(value: string): string | null {
-  if (!/^https?:\/\//i.test(value)) return value;
-  try {
-    const url = new URL(value);
-    if (!url.hostname.endsWith(".blob.vercel-storage.com")) return null;
-    return url.pathname.replace(/^\//, "");
-  } catch {
-    return null;
-  }
-}
-
-async function resolveSegmentClipUrl(segment: SegmentRecord): Promise<void> {
-  const value = segment.clip_url;
-  if (!value || !blobSigningConfigured()) return;
-  const pathname = clipPathname(value);
-  if (!pathname) return;
-  try {
-    segment.clip_url = await presignClipPath(pathname);
-  } catch (error) {
-    console.error("Failed to presign clip URL:", error);
-  }
-}
-
-async function resolveClipUrls(segments: SegmentRecord[]): Promise<void> {
-  await Promise.all(segments.map(resolveSegmentClipUrl));
-}
-
-function rowToSegment(row: Record<string, unknown>, includeSentiment = false): SegmentRecord {
+function rowToSegment(
+  row: Record<string, unknown>,
+  includeSentiment = false,
+  datasetId?: string,
+): SegmentRecord {
   const startTime = Number(row.start_time ?? 0);
   const endTime = Number(row.end_time ?? 0);
   const classesRaw = row.yamnet_top_classes;
@@ -181,7 +116,9 @@ function rowToSegment(row: Record<string, unknown>, includeSentiment = false): S
     segment.clip_end_time = Number(row.clip_end_time ?? endTime);
   }
   if (row.clip_url) {
-    segment.clip_url = String(row.clip_url);
+    segment.clip_url = datasetId
+      ? `/api/clips/${segment.segment_id}?dataset_id=${encodeURIComponent(datasetId)}`
+      : undefined;
   }
   if (yamnetClasses.length > 0) {
     segment.yamnet_audio_classes = yamnetClasses;
@@ -255,12 +192,11 @@ export async function searchSemanticNeon(
   const results: SearchHit[] = rows.map((row) => {
     const similarity = Number(row.similarity ?? 0);
     return {
-      segment: rowToSegment(row as Record<string, unknown>),
+      segment: rowToSegment(row as Record<string, unknown>, false, meta.dataset_id),
       similarity,
       distance: 1 - similarity,
     };
   });
-  await resolveClipUrls(results.map((r) => r.segment));
   return { results, meta };
 }
 
@@ -272,7 +208,7 @@ export async function searchAudioNeon(
   const sql = getSql();
   const meta = await resolveDatasetMeta(options?.datasetId);
   const minDuration = configuredMinDurationSeconds();
-  const translatedQuery = options?.queryEn?.trim() || (await translateToEnglish(query));
+  const translatedQuery = options?.queryEn?.trim() || await translateToEnglish(query);
   const embedding = await generateAudioQueryEmbedding(translatedQuery);
   const vectorLiteral = toPgVectorLiteral(embedding);
 
@@ -292,12 +228,11 @@ export async function searchAudioNeon(
   const results: SearchHit[] = rows.map((row) => {
     const similarity = Number(row.similarity ?? 0);
     return {
-      segment: rowToSegment(row as Record<string, unknown>),
+      segment: rowToSegment(row as Record<string, unknown>, false, meta.dataset_id),
       similarity,
       distance: 1 - similarity,
     };
   });
-  await resolveClipUrls(results.map((r) => r.segment));
   return { results, translatedQuery, meta };
 }
 
@@ -376,7 +311,7 @@ export async function searchYamnetNeon(
       orderedMatches.reduce((acc, item) => acc + item.score, 0) / orderedMatches.length;
     const rankScore = coverage * meanScore;
 
-    const segment = rowToSegment(entry.row);
+    const segment = rowToSegment(entry.row, false, meta.dataset_id);
     segment.yamnet_matched_classes = orderedMatches.map((m) => ({
       class_id: m.class_id,
       class_name: m.class_name,
@@ -391,7 +326,6 @@ export async function searchYamnetNeon(
     similarity: rankScore,
     distance: 1 - rankScore,
   }));
-  await resolveClipUrls(results.map((r) => r.segment));
 
   return { results, translatedQuery, meta };
 }
@@ -408,9 +342,21 @@ export async function getSegmentInfoNeon(
     LIMIT 1
   `;
   if (!rows.length) return null;
-  const segment = rowToSegment(rows[0] as Record<string, unknown>, true);
-  await resolveSegmentClipUrl(segment);
-  return segment;
+  return rowToSegment(rows[0] as Record<string, unknown>, true, meta.dataset_id);
+}
+
+export async function getClipBlobReferenceNeon(
+  segmentId: number,
+  datasetId: string,
+): Promise<string | null> {
+  const sql = getSql();
+  const rows = await sql`
+    SELECT clip_url FROM audio_segments
+    WHERE dataset_id = ${datasetId} AND segment_id = ${segmentId}
+    LIMIT 1
+  `;
+  const url = rows[0]?.clip_url;
+  return typeof url === "string" && url ? url : null;
 }
 
 export async function getAudioClassesNeon(

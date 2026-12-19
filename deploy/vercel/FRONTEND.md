@@ -1,35 +1,24 @@
 # Frontend de búsqueda en Vercel (`web/`)
 
-Documento de implementación del frontend de búsqueda para el despliegue **Vercel + Neon (pgvector) + Eve Agents**.
-Es una adaptación del `frontend-direct-search/` existente: mismo contrato de API, misma experiencia, pero orientado
-a las rutas serverless de este directorio y a los clips públicos de **Vercel Blob**.
+Documento de implementación del frontend de búsqueda para **Vercel + Neon (pgvector) + Eve Agents**.
+Es una adaptación del `frontend-direct-search/` existente: mismo contrato de API, misma experiencia, orientado a
+las rutas serverless de este directorio y a clips en **Vercel Blob privado** con URLs firmadas de corta duración
+(`/api/clips/:id`).
 
 ## Estado de despliegue
 
-**Desplegado en producción: <https://audio-semantic-search.vercel.app>** (proyecto Vercel `audio-semantic-search`,
-equipo `hordiales-projects`, región iad1 — deploy via `vercel deploy --prod` con build en la nube para Linux x64).
-
-Verificado en producción (acceso público, Deployment Protection desactivada):
-
-```text
-GET  /                  → 200 (SPA)
-GET  /api/health        → 200  {"status":"ok","target":"vercel-neon-eve"}
-GET  /eve/v1/health     → 200  {"ok":true,"status":"ready"}
-GET  /api/datasets      → 200  [{"id":"debate-massa-milei","active_indexes":["text","audio","yamnet"]}]
-GET  /api/corpus        → 200  {"total_segments":1201}
-POST /api/search        → 200  texto (384d) + audio (768d) + YAMNet
-GET  /api/segments/:id  → 200  clip_url presignada (Vercel Blob privado vía OIDC → HTTP 200 audio/ogg)
-```
-
-Infraestructura conectada en `production`: Neon (`neon-citrine-flask`, `debate-massa-milei`, 1.201 segmentos),
-Vercel Blob privado (`audio-search-clips`, OIDC habilitado en `production`/`preview`/`development`) y
-`embeddings-service/` vía `CUSTOM_EMBEDDING_API_URL`.
+- **Producción:** <https://audio-semantic-search.vercel.app> (proyecto `audio-semantic-search`, equipo
+  `hordiales-projects`, región iad1). Acceso público activo; Neon (`neon-citrine-flask`, `debate-massa-milei`,
+  1.201 segmentos) y Vercel Blob privado (`audio-search-clips`, OIDC en `production`/`preview`/`development`)
+  conectados y verificados end-to-end.
+- **Preview:** incluye el servicio privado `embeddings` (EmbeddingGemma 2 en Large Functions) y `/api/clips/:id`
+  con redirect 307 a URL firmada de 5 minutos.
 
 Para re-deployar cambios:
 
 ```bash
 cd deploy/vercel
-vercel deploy --prod        # build en la nube (recomendado: el bundle eve incluye nativos linux)
+vercel deploy --yes         # Preview; Production requiere una decisión aparte
 ```
 
 ## Arquitectura
@@ -44,11 +33,12 @@ Browser (SPA React en dist-web/)
    ├──► GET  /api/datasets     │  (servicio "api" — server.ts Express)
    ├──► GET  /api/corpus       │
    ├──► GET  /api/segments/:id │
+   ├──► GET  /api/clips/:id    │  URL firmada de cinco minutos → Blob privado
    ├──► GET  /api/health       ┘
    └──► /eve/v1/*              Eve Agent Runtime (servicio generado por withEve)
             │
             ▼
-   Neon Postgres (pgvector) + Vercel Blob (.opus) + APIs de embedding (HF/Gemini/OpenAI)
+   Neon Postgres (pgvector) + Vercel Blob privado + servicio EmbeddingGemma 2 + AI Gateway
 ```
 
 `vercel.ts` compone el grafo con `withEve` — **3 servicios**:

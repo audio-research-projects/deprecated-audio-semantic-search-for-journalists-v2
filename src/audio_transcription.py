@@ -242,6 +242,9 @@ def transcribe_directory(
     model_name: str = "base",
     language: str | None = None,
     start_id: int = 0,
+    backend: str = "openai-whisper",
+    device: str = "auto",
+    compute_type: str = "int8",
 ) -> list[TranscriptionSegment]:
     """
     Transcribe all WAV files in a directory.
@@ -256,7 +259,10 @@ def transcribe_directory(
         All transcription segments with globally unique IDs
     """
     audio_path = Path(audio_dir)
-    return transcribe_files(sorted(audio_path.glob("*.wav")), model_name, language, start_id)
+    return transcribe_files(
+        sorted(audio_path.glob("*.wav")), model_name, language, start_id,
+        backend=backend, device=device, compute_type=compute_type,
+    )
 
 
 def transcribe_files(
@@ -264,16 +270,35 @@ def transcribe_files(
     model_name: str = "base",
     language: str | None = None,
     start_id: int = 0,
+    *,
+    backend: str = "openai-whisper",
+    device: str = "auto",
+    compute_type: str = "int8",
 ) -> list[TranscriptionSegment]:
-    """Transcribe a selected list of WAV files with one shared Whisper model."""
+    """Transcribe WAV files with OpenAI Whisper or optional faster-whisper."""
     wav_paths = [Path(wav_file) for wav_file in wav_files]
 
     if not wav_paths:
         logger.warning("No WAV files selected for transcription")
         return []
 
-    logger.info("Loading Whisper model '%s' once for batch...", model_name)
-    model = whisper.load_model(model_name)
+    if backend == "openai-whisper":
+        logger.info("Loading Whisper model '%s' once for batch...", model_name)
+        model = whisper.load_model(model_name)
+    elif backend == "faster-whisper":
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as error:
+            raise RuntimeError(
+                "faster-whisper is optional. Install it with `uv sync --extra faster-whisper`."
+            ) from error
+        logger.info(
+            "Loading faster-whisper model '%s' (device=%s, compute_type=%s)...",
+            model_name, device, compute_type,
+        )
+        model = WhisperModel(model_name, device=device, compute_type=compute_type)
+    else:
+        raise ValueError("backend must be 'openai-whisper' or 'faster-whisper'")
 
     all_segments = []
     current_id = start_id
@@ -284,22 +309,34 @@ def transcribe_files(
         if language:
             options["language"] = language
 
-        result = model.transcribe(str(wav_file), **options)
-        detected_language = result.get("language", "unknown")
+        if backend == "openai-whisper":
+            result = model.transcribe(str(wav_file), **options)
+            detected_language = result.get("language", "unknown")
+            source_segments = result.get("segments", [])
+        else:
+            source_segments, info = model.transcribe(str(wav_file), **options)
+            detected_language = getattr(info, "language", "unknown")
+            source_segments = list(source_segments)
 
-        for seg in result.get("segments", []):
-            text = seg.get("text", "").strip()
+        for seg in source_segments:
+            text = (seg.get("text", "") if isinstance(seg, dict) else getattr(seg, "text", "")).strip()
             if not text:
                 continue
 
-            confidence = _compute_confidence(seg)
+            segment_data = seg if isinstance(seg, dict) else {
+                "avg_logprob": getattr(seg, "avg_logprob", -1.0),
+                "no_speech_prob": getattr(seg, "no_speech_prob", 0.0),
+                "start": getattr(seg, "start", 0.0),
+                "end": getattr(seg, "end", 0.0),
+            }
+            confidence = _compute_confidence(segment_data)
 
             all_segments.append(
                 TranscriptionSegment(
                     segment_id=current_id,
                     text=text,
-                    start_time=seg.get("start", 0.0),
-                    end_time=seg.get("end", 0.0),
+                    start_time=segment_data.get("start", 0.0),
+                    end_time=segment_data.get("end", 0.0),
                     language=detected_language,
                     confidence=confidence,
                     original_file_name=wav_file.name,
